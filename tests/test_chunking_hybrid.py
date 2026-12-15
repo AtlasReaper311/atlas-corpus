@@ -4,7 +4,7 @@ import unittest
 
 from app.chunking import chunk_document
 from app.hybrid import HybridIndex, cosine_similarity, rrf_fuse
-from app.searcher import hybrid_search
+from app.searcher import hybrid_or_lexical, hybrid_search
 
 
 class AmbiguousList(list):
@@ -126,6 +126,21 @@ class HybridTests(unittest.TestCase):
         collection.embeddings = [[1.0, 0.0], [0.99, 0.01], [0.98, 0.02]]
         hits = hybrid_search(collection, HybridIndex(), [1.0, 0.0], "answer", 2, freshness_marker="r2")
         self.assertEqual(["a", "b"], [hit.source_repo for hit in hits])
+
+    def test_vector_read_failure_falls_back_to_lexical_hits(self):
+        collection = FakeCollection()
+
+        def explode(**kwargs):
+            raise RuntimeError("qdrant timed out")
+
+        collection.query = explode
+        hits, degraded = hybrid_or_lexical(
+            collection, HybridIndex(), [1.0, 0.0], "zone_id", 2, freshness_marker="r3"
+        )
+        self.assertTrue(degraded)
+        self.assertTrue(hits)
+        self.assertEqual("wrangler.toml", hits[0].file_path)
+        self.assertTrue(all(hit.score == 0.0 for hit in hits))
 
 
 if __name__ == "__main__":

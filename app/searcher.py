@@ -262,6 +262,51 @@ def hybrid_search(
     return hits
 
 
+def hybrid_or_lexical(
+    collection: Collection,
+    index: HybridIndex,
+    embedding: list[float],
+    query_text: str,
+    k: int,
+    freshness_marker=None,
+) -> tuple[list[SearchHit], bool]:
+    """Vector fusion, or BM25 alone when the vector read fails.
+
+    Embedding outages are handled by the caller. This covers the next
+    failure: Qdrant timing out or returning a vector the cosine step
+    cannot score. That used to become a 500 on /search, which the public
+    ask path reports as retrieval failed. The lexical index does not need
+    the query vector, so the request can still return cited excerpts.
+    """
+    try:
+        return (
+            hybrid_search(
+                collection,
+                index,
+                embedding,
+                query_text,
+                k,
+                freshness_marker=freshness_marker,
+            ),
+            False,
+        )
+    except Exception as exc:  # noqa: BLE001 - a vector read must not fail public search
+        logger.warning(
+            "vector retrieval failed (%s); serving BM25-only results for this query",
+            exc.__class__.__name__,
+        )
+        return (
+            lexical_search(
+                collection,
+                index,
+                query_text,
+                k,
+                freshness_marker=freshness_marker,
+            ),
+            True,
+        )
+
+
 def lexical_search(
     collection: Collection,
     index: HybridIndex,

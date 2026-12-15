@@ -51,7 +51,7 @@ from app.models import (
     StatsResponse,
 )
 from app.hybrid import HybridIndex
-from app.searcher import connect_collection, search, hybrid_search, lexical_search
+from app.searcher import connect_collection, hybrid_or_lexical, lexical_search
 from app.write_policy import require_writes_enabled, write_freeze_enabled
 
 logger = logging.getLogger(__name__)
@@ -529,9 +529,14 @@ def _cited_numbers(answer: str, count: int) -> list[int]:
 
 
 def _citation_contract_failed(answer: str, count: int) -> bool:
-    """Reject synthesized answers that cannot be mapped to supplied sources."""
+    """Reject synthesized answers that cite none of the supplied sources.
+
+    A number outside the excerpt list is ignored when at least one cited
+    number maps to an excerpt. One stray number used to discard the whole
+    answer and its valid sources.
+    """
     references = [int(raw) for raw in re.findall(r"\[(\d+)\]", answer)]
-    return not references or any(reference < 1 or reference > count for reference in references)
+    return not any(1 <= reference <= count for reference in references)
 
 
 def _use_openai_answer(settings: Settings) -> bool:
@@ -789,7 +794,7 @@ async def _run_search(payload: SearchRequest, request: Request) -> SearchRespons
             freshness_marker=app.state.last_refresh,
         )
     else:
-        hits = hybrid_search(
+        hits, vector_failed = hybrid_or_lexical(
             app.state.collection,
             app.state.hybrid_index,
             embedding,
@@ -797,6 +802,8 @@ async def _run_search(payload: SearchRequest, request: Request) -> SearchRespons
             k,
             freshness_marker=app.state.last_refresh,
         )
+        if vector_failed:
+            degraded = True
     took_ms = int((time.time() - started) * 1000)
     if not internal and not app.state.write_frozen:
         _log_query_fire_and_forget(payload.query, len(hits), took_ms)

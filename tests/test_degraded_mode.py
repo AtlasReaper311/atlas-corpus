@@ -288,6 +288,26 @@ class AnswerFromHitsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(answer.sources, [])
         self.assertIn("not cited clearly enough", answer.answer)
 
+    async def test_one_valid_citation_survives_a_stray_number(self):
+        class MixedClient:
+            async def post(self, *args, **kwargs):
+                class Response:
+                    @staticmethod
+                    def raise_for_status():
+                        return None
+
+                    @staticmethod
+                    def json():
+                        return {"choices": [{"message": {"content": "It uses zone_id. [1] [9]"}}]}
+
+                return Response()
+
+        answer = await _answer_from_hits(
+            MixedClient(), _OpenAISettings(), "why 522", [_hit(0.8)]
+        )
+        self.assertEqual(len(answer.sources), 1)
+        self.assertIn("[1]", answer.answer)
+
 
 class _Settings:
     """Only the attributes _answer_from_hits reads before its request."""
