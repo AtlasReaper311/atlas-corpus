@@ -18,7 +18,7 @@ Current ingest rules:
 - Pinned extra files from public-classified repositories.
 - Selected website HTML under public Work/Writing paths.
 - Approved public ADRs.
-- Explicitly listed curated public anchor docs from this directory.
+- Explicitly listed curated public anchor docs from this directory. Every refresh loads that set from the public repository, and a missing listed file fails the refresh.
 
 GitHub visibility alone is not enough for corpus inclusion. The public classification projection is the allowlist, and repository authentication must not widen the source set.
 

@@ -5,11 +5,13 @@ Sources, in ingest order:
   2. Explicit pinned files from public-classified repositories
   3. Published site HTML under work/ and writing/
   4. Public architecture decision records
-  5. Curated public anchor docs mounted read-only from docs/
+  5. Curated public anchor docs. Every refresh includes the canonical set,
+     from DOCS_DIR when that file is mounted and otherwise from the public
+     atlas-corpus repository. A missing file fails the refresh.
 
-Local mounted context documents are intentionally not ingested. The corpus is a
-public projection, so authenticated or owner-local material must never become a
-search source merely because it is available on the host.
+Only the explicitly listed curated filenames may be read from a local mount.
+The corpus is a public projection, so authenticated or owner-local material
+must never become a search source merely because it is available on the host.
 
 Chunk ids are deterministic. Each refresh also removes chunks whose source
 document is no longer in the approved source set, so tightening the publication
@@ -31,6 +33,7 @@ from app.adr import gather_adrs
 from app.chunking import chunk_document
 from app.config import Settings
 from app.source_policy import (
+    CuratedDocsError,
     SourceDocument,
     content_hash,
     github_blob_url,
@@ -38,6 +41,7 @@ from app.source_policy import (
     parse_public_classification,
     read_curated_doc,
     repo_metadata,
+    required_curated_docs,
     site_public_url,
     source_id,
     source_title,
@@ -202,6 +206,57 @@ def _chunk_id(repo: str, path: str, index: int) -> str:
     return hashlib.sha1(f"{repo}:{path}:{index}".encode()).hexdigest()
 
 
+async def _load_curated_documents(
+    gh: GitHub,
+    settings: Settings,
+    allowed: dict,
+) -> list[SourceDocument]:
+    """Load every required curated public doc before any index write.
+
+    The published image does not copy docs/, and the production stack
+    that runs that image does not mount them. A refresh that only reads
+    DOCS_DIR never sees the public anchors. Those files are already
+    public in atlas-corpus, so GitHub supplies a file the mount does not
+    have. A miss raises CuratedDocsError instead of logging a warning
+    and publishing an index of READMEs and ADRs only.
+    """
+    owner = settings.github_owner
+    documents: list[SourceDocument] = []
+    missing: list[str] = []
+    for filename, doc_type in required_curated_docs(settings.curated_docs):
+        path = f"docs/{filename}"
+        mounted = read_curated_doc(settings.docs_dir, filename)
+        if mounted and mounted.strip():
+            text = mounted
+            source_sha = content_hash(text)
+            source_url = github_blob_url(owner, "atlas-corpus", path)
+        else:
+            github_file = await gh.get_file_info(owner, "atlas-corpus", path)
+            if github_file is None or not github_file.text.strip():
+                missing.append(path)
+                continue
+            text = github_file.text
+            source_sha = github_file.sha or content_hash(text)
+            source_url = github_file.html_url or github_blob_url(owner, "atlas-corpus", path)
+        metadata = {
+            **repo_metadata(allowed.get("atlas-corpus")),
+            "source_class": "curated-public",
+            "source_ref": "main",
+            "source_sha": source_sha,
+            "source_url": source_url,
+            "public_url": source_url,
+            "source_updated": "",
+        }
+        documents.append(SourceDocument("atlas-corpus", path, doc_type, text, metadata))
+    if missing:
+        raise CuratedDocsError(
+            "refresh refused because curated public docs are missing: "
+            + ", ".join(missing)
+            + f". Not in {settings.docs_dir} and not on GitHub {owner}/atlas-corpus."
+        )
+    return documents
+
+
 async def _gather_documents(gh: GitHub, settings: Settings) -> list[SourceDocument]:
     """Collect only approved public source documents."""
     documents: list[SourceDocument] = []
@@ -288,27 +343,7 @@ async def _gather_documents(gh: GitHub, settings: Settings) -> list[SourceDocume
                     SourceDocument(settings.site_repo, path, doc_type, html_to_text(file.text), metadata)
                 )
 
-    for entry in settings.curated_docs.split(","):
-        entry = entry.strip()
-        if not entry:
-            continue
-        filename, doc_type = entry.split(":", 1)
-        text = read_curated_doc(settings.docs_dir, filename)
-        if not text:
-            logger.warning("curated public doc missing from docs_dir: %s", filename)
-            continue
-        path = f"docs/{filename}"
-        metadata = {
-            **repo_metadata(allowed.get("atlas-corpus")),
-            "source_class": "curated-public",
-            "source_ref": "main",
-            "source_sha": content_hash(text),
-            "source_url": github_blob_url(owner, "atlas-corpus", path),
-            "public_url": github_blob_url(owner, "atlas-corpus", path),
-            "source_updated": "",
-        }
-        documents.append(SourceDocument("atlas-corpus", path, doc_type, text, metadata))
-
+    documents.extend(await _load_curated_documents(gh, settings, allowed))
     return documents
 
 

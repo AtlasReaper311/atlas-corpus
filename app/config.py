@@ -11,6 +11,8 @@ from functools import lru_cache
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from app.source_policy import CANONICAL_CURATED_DOCS, format_curated_docs
+
 SERVICE_NAME = "atlas-corpus"
 SERVICE_VERSION = "1.3.0"
 
@@ -82,24 +84,13 @@ class Settings(BaseSettings):
     extra_files: str = "atlas-infra:docs/decisions.md:decision"
     adr_repo: str = "atlas-infra"
     adr_prefix: str = "docs/adrs"
-    # Curated public docs mounted read-only. These are public anchor docs,
-    # not private/local context; keep the list explicit.
+    # Local fallback only. The published image does not contain docs/ and
+    # the production stack does not mount this path, so refresh must not
+    # depend on it. See app.ingester._load_curated_documents.
     docs_dir: str = "/srv/docs"
-    curated_docs: str = (
-        "ramone-public-context.md:ramone-public,"
-        "ramone-public-faq.md:ramone-public,"
-        "atlas-public-boundaries.md:policy,"
-        "atlas-public-context.md:portfolio,"
-        "atlas-public-service-map.md:portfolio,"
-        "atlas-public-retrieval-map.md:policy,"
-        "atlas-public-corpus-operations.md:policy,"
-        "atlas-brand.md:brand,"
-        "specular-core-public-profile.md:infra-public,"
-        "atlas-public-estate-map.md:estate-map,"
-        "atlas-public-runtime-catalog.md:runtime-catalog,"
-        "atlas-public-ramone-architecture.md:ramone-public,"
-        "atlas-public-history.md:public-history"
-    )
+    # Extra public anchors, filename:doc_type, comma-separated. The
+    # canonical set is always included; this value cannot remove it.
+    curated_docs: str = format_curated_docs(CANONICAL_CURATED_DOCS)
 
     # Chunking: word-based, sized to approximate the specced 512 tokens
     # with 64 of overlap. nomic-embed-text's window (8192) dwarfs it.
