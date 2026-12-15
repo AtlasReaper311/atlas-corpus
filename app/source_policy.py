@@ -20,6 +20,35 @@ CLASSIFICATION_AUTHORITY = (
     "AtlasReaper311/atlas-infra/policy/public-repository-classifications.json"
 )
 
+# Public anchors that every successful refresh must include. CURATED_DOCS
+# may add files. It cannot drop these. docker-compose.yml and .env.example
+# must carry the same pairs; a shorter env list used to omit
+# atlas-public-corpus-operations.md even when the mount was present.
+CANONICAL_CURATED_DOCS: tuple[tuple[str, str], ...] = (
+    ("ramone-public-context.md", "ramone-public"),
+    ("ramone-public-faq.md", "ramone-public"),
+    ("atlas-public-boundaries.md", "policy"),
+    ("atlas-public-context.md", "portfolio"),
+    ("atlas-public-service-map.md", "portfolio"),
+    ("atlas-public-retrieval-map.md", "policy"),
+    ("atlas-public-corpus-operations.md", "policy"),
+    ("atlas-brand.md", "brand"),
+    ("specular-core-public-profile.md", "infra-public"),
+    ("atlas-public-estate-map.md", "estate-map"),
+    ("atlas-public-runtime-catalog.md", "runtime-catalog"),
+    ("atlas-public-ramone-architecture.md", "ramone-public"),
+    ("atlas-public-history.md", "public-history"),
+)
+
+
+class CuratedDocsError(RuntimeError):
+    """A listed public anchor is missing or malformed.
+
+    The refresh must fail before it writes the index. Skipping the file
+    used to leave a successful index made only of READMEs, ADRs, and
+    site pages.
+    """
+
 
 @dataclass(frozen=True)
 class RepoPolicy:
@@ -112,10 +141,72 @@ def repo_metadata(policy: RepoPolicy | None) -> dict:
     }
 
 
+def format_curated_docs(entries: tuple[tuple[str, str], ...] | list[tuple[str, str]]) -> str:
+    """Serialize filename:doc_type pairs the way CURATED_DOCS expects them."""
+    return ",".join(f"{filename}:{doc_type}" for filename, doc_type in entries)
+
+
+def _curated_filename(filename: str) -> str:
+    """Reject path separators so a CURATED_DOCS entry cannot escape docs/."""
+    cleaned = filename.strip()
+    if (
+        not cleaned
+        or cleaned in {".", ".."}
+        or "/" in cleaned
+        or "\\" in cleaned
+        or cleaned.startswith(".")
+    ):
+        raise CuratedDocsError(
+            "curated doc filename must be a single docs/ file name, "
+            f"got {filename!r}"
+        )
+    return cleaned
+
+
+def parse_curated_docs(value: str) -> list[tuple[str, str]]:
+    """Parse a CURATED_DOCS string into filename, doc_type pairs."""
+    entries: list[tuple[str, str]] = []
+    for raw in value.split(","):
+        entry = raw.strip()
+        if not entry:
+            continue
+        if ":" not in entry:
+            raise CuratedDocsError(
+                f"curated doc entry must be filename:doc_type, got {entry!r}"
+            )
+        filename, doc_type = entry.split(":", 1)
+        doc_type = doc_type.strip()
+        if not doc_type or any(char in doc_type for char in "/\\\n\r"):
+            raise CuratedDocsError(
+                f"curated doc type is invalid for {filename.strip()!r}"
+            )
+        entries.append((_curated_filename(filename), doc_type))
+    return entries
+
+
+def required_curated_docs(configured: str) -> list[tuple[str, str]]:
+    """Canonical public anchors, plus any extra CURATED_DOCS entries.
+
+    An empty or shorter environment value cannot remove the canonical
+    set. Repeating a canonical filename keeps the canonical doc type.
+    """
+    ordered = list(CANONICAL_CURATED_DOCS)
+    seen = {filename for filename, _doc_type in ordered}
+    for filename, doc_type in parse_curated_docs(configured):
+        if filename not in seen:
+            ordered.append((filename, doc_type))
+            seen.add(filename)
+    return ordered
+
+
 def read_curated_doc(docs_dir: str, filename: str) -> str | None:
     """Read one mounted curated public doc without following path escapes."""
+    try:
+        safe_name = _curated_filename(filename)
+    except CuratedDocsError:
+        return None
     root = Path(docs_dir).resolve()
-    target = (root / filename).resolve()
+    target = (root / safe_name).resolve()
     if root not in target.parents or not target.is_file():
         return None
     return target.read_text(encoding="utf-8", errors="replace")

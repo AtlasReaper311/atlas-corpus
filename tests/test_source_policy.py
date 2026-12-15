@@ -64,6 +64,13 @@ class SourcePolicyTests(unittest.TestCase):
                         sha="policy",
                         html_url="https://github.com/AtlasReaper311/atlas-infra/blob/main/policy/public-repository-classifications.json",
                     )
+                if repo == "atlas-corpus" and path.startswith("docs/") and path.endswith(".md"):
+                    return SimpleNamespace(
+                        text=f"# {path}\npublic anchor",
+                        sha="curated",
+                        html_url=f"https://example.test/{path}",
+                        download_url="",
+                    )
                 if path == "README.md":
                     return SimpleNamespace(
                         text=f"# {repo}", sha=repo, html_url=f"https://example.test/{repo}"
@@ -83,6 +90,7 @@ class SourcePolicyTests(unittest.TestCase):
             public_classification_file="atlas-infra:policy/public-repository-classifications.json",
             extra_files="",
             curated_docs="",
+            docs_dir="/no/such/curated-docs",
             case_study_prefix="never/",
             article_prefix="never/",
             adr_prefix="never/",
@@ -92,7 +100,13 @@ class SourcePolicyTests(unittest.TestCase):
             return await _gather_documents(FakeGitHub(), settings)
 
         documents = asyncio.run(scenario())
-        self.assertEqual(["public-repo"], [document.repo for document in documents])
+        repos = [document.repo for document in documents]
+        self.assertIn("public-repo", repos)
+        self.assertNotIn("private-repo", repos)
+        self.assertIn(
+            "docs/specular-core-public-profile.md",
+            [document.path for document in documents],
+        )
 
     def test_source_urls_are_stable_for_github_and_site_pages(self):
         self.assertEqual(

@@ -74,7 +74,7 @@ A document enters the corpus only through one of these paths:
 2. A pinned file explicitly listed in `EXTRA_FILES` from a public-classified repository.
 3. Published HTML under the configured `work/` or `writing/` prefixes in the public site repository.
 4. Approved public ADRs gathered from the public infrastructure repository.
-5. Curated public anchor docs explicitly listed in `CURATED_DOCS` and mounted read-only at `DOCS_DIR`.
+5. Curated public anchor docs. Every successful refresh includes the canonical `CURATED_DOCS` set. A file mounted at `DOCS_DIR` is used when it is present; otherwise the service fetches `docs/<filename>` from the public `atlas-corpus` repository. If a listed file is in neither place, the refresh fails and the previous index stays live.
 
 Repository authentication must not widen the source set: a token may increase API rate limits, but private repository visibility is not treated as permission to ingest private content. GitHub visibility alone is also not enough; the classification projection and its public scope are the authority for inclusion.
 
