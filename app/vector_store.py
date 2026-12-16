@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import uuid
 from typing import Any
 
@@ -14,7 +15,15 @@ from qdrant_client import QdrantClient, models
 
 from app.config import Settings
 
+_LOG = logging.getLogger(__name__)
+
 _POINT_NAMESPACE = uuid.UUID("2f0d2c5e-6f72-4b1a-96d7-bc1c2f8f7f84")
+
+# Sidecar collection that records which embedding model filled each vector
+# collection. Qdrant checks only the vector size, and two 768 dimension models
+# (nomic-embed-text and bge-base-en-v1.5) would otherwise mix without an error.
+EMBEDDING_MARKER_COLLECTION = "atlas_embedding_markers"
+_MARKER_NAMESPACE = uuid.UUID("5d1b7c0e-3a52-4f4b-8d0b-1c6f0a9e2b11")
 
 
 def _canonical(value: Any) -> str:
@@ -74,6 +83,7 @@ class QdrantCollection:
         self.client = client
         self.name = settings.collection_name
         self.vector_size = settings.qdrant_vector_size
+        self.embed_model = settings.embed_model
         self._ensure_collection()
 
     def _ensure_collection(self) -> None:
@@ -82,11 +92,73 @@ class QdrantCollection:
                 collection_name=self.name,
                 vectors_config=models.VectorParams(size=self.vector_size, distance=models.Distance.COSINE),
             )
+            self._write_embedding_marker()
             return
         info = self.client.get_collection(collection_name=self.name)
         size = info.config.params.vectors.size
         if size != self.vector_size:
             raise RuntimeError(f"Qdrant collection {self.name} has dimension {size}; expected {self.vector_size}")
+        self._check_embedding_marker()
+
+    def _marker_point_id(self) -> str:
+        return str(uuid.uuid5(_MARKER_NAMESPACE, self.name))
+
+    def _ensure_marker_collection(self) -> None:
+        if not self.client.collection_exists(collection_name=EMBEDDING_MARKER_COLLECTION):
+            self.client.create_collection(
+                collection_name=EMBEDDING_MARKER_COLLECTION,
+                vectors_config=models.VectorParams(size=1, distance=models.Distance.COSINE),
+            )
+
+    def _write_embedding_marker(self) -> None:
+        self._ensure_marker_collection()
+        self.client.upsert(
+            collection_name=EMBEDDING_MARKER_COLLECTION,
+            wait=True,
+            points=[
+                models.PointStruct(
+                    id=self._marker_point_id(),
+                    vector=[1.0],
+                    payload={
+                        "collection": self.name,
+                        "embed_model": self.embed_model,
+                        "dimensions": self.vector_size,
+                    },
+                )
+            ],
+        )
+
+    def _check_embedding_marker(self) -> None:
+        """Fail closed when the configured embedder differs from the stored one.
+
+        A collection with no marker predates this guard. It adopts the current
+        model with a warning, because what filled it earlier cannot be proven now.
+        """
+        self._ensure_marker_collection()
+        found = self.client.retrieve(
+            collection_name=EMBEDDING_MARKER_COLLECTION,
+            ids=[self._marker_point_id()],
+            with_payload=True,
+        )
+        if not found:
+            _LOG.warning(
+                "Qdrant collection %s has no embedding marker; recording %s (%d dimensions)",
+                self.name,
+                self.embed_model,
+                self.vector_size,
+            )
+            self._write_embedding_marker()
+            return
+        stored = found[0].payload or {}
+        stored_model = stored.get("embed_model")
+        stored_dims = stored.get("dimensions")
+        if stored_model != self.embed_model or stored_dims != self.vector_size:
+            raise RuntimeError(
+                f"Qdrant collection {self.name} was embedded with {stored_model} "
+                f"({stored_dims} dimensions); configured {self.embed_model} "
+                f"({self.vector_size} dimensions). Mixed embeddings are refused. "
+                "Re-embed into a new collection instead."
+            )
 
     def count(self) -> int:
         return int(self.client.count(collection_name=self.name, exact=True).count)
