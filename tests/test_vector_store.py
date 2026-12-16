@@ -50,3 +50,67 @@ def test_qdrant_backend_rejects_plaintext_urls():
     with pytest.raises(ValueError, match="HTTPS"):
         connect_collection(settings)
 
+
+
+def _guard_settings(model: str = "nomic-embed-text"):
+    return Settings(embed_model=model, collection_name="guard_test", qdrant_vector_size=768)
+
+
+def test_embedding_guard_records_a_marker_for_a_new_collection():
+    from qdrant_client import QdrantClient
+    from app.vector_store import EMBEDDING_MARKER_COLLECTION, QdrantCollection
+
+    client = QdrantClient(":memory:")
+    collection = QdrantCollection(client, _guard_settings())
+
+    stored = client.retrieve(
+        collection_name=EMBEDDING_MARKER_COLLECTION,
+        ids=[collection._marker_point_id()],
+        with_payload=True,
+    )
+    assert stored[0].payload == {
+        "collection": "guard_test",
+        "embed_model": "nomic-embed-text",
+        "dimensions": 768,
+    }
+
+
+def test_embedding_guard_accepts_the_same_model_on_restart():
+    from qdrant_client import QdrantClient
+    from app.vector_store import QdrantCollection
+
+    client = QdrantClient(":memory:")
+    QdrantCollection(client, _guard_settings())
+    QdrantCollection(client, _guard_settings())
+
+
+def test_embedding_guard_refuses_a_different_model_with_the_same_dimensions():
+    from qdrant_client import QdrantClient
+    from app.vector_store import QdrantCollection
+
+    client = QdrantClient(":memory:")
+    QdrantCollection(client, _guard_settings("nomic-embed-text"))
+
+    with pytest.raises(RuntimeError, match="Mixed embeddings are refused"):
+        QdrantCollection(client, _guard_settings("bge-base-en-v1.5"))
+
+
+def test_embedding_guard_adopts_current_model_for_a_collection_without_a_marker(caplog):
+    from qdrant_client import QdrantClient, models
+    from app.vector_store import EMBEDDING_MARKER_COLLECTION, QdrantCollection
+
+    client = QdrantClient(":memory:")
+    client.create_collection(
+        collection_name="guard_test",
+        vectors_config=models.VectorParams(size=768, distance=models.Distance.COSINE),
+    )
+
+    with caplog.at_level("WARNING"):
+        collection = QdrantCollection(client, _guard_settings())
+
+    assert "has no embedding marker" in caplog.text
+    assert client.retrieve(
+        collection_name=EMBEDDING_MARKER_COLLECTION, ids=[collection._marker_point_id()]
+    )
+    with pytest.raises(RuntimeError, match="Mixed embeddings are refused"):
+        QdrantCollection(client, _guard_settings("bge-base-en-v1.5"))
