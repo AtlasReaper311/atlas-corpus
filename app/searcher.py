@@ -8,6 +8,7 @@ one process and show the difference on real queries.
 """
 
 import logging
+import re
 import time
 from datetime import datetime, timezone
 
@@ -15,13 +16,23 @@ import chromadb
 from chromadb.api.models.Collection import Collection
 
 from app.config import Settings
-from app.hybrid import HybridIndex, cosine_similarity, rrf_fuse
+from app.hybrid import HybridIndex, cosine_similarity, rrf_fuse, tokenize
 from app.models import SearchHit
 
 logger = logging.getLogger(__name__)
 
 READINESS_ATTEMPTS = 30
 READINESS_DELAY_SECONDS = 2.0
+_DEFINITION_QUERY_RE = re.compile(
+    r"^\s*(?:what\s+(?:is|are)|define|definition(?:\s+of)?|tell\s+me\s+about)\b",
+    re.IGNORECASE,
+)
+_DEFINITION_QUERY_STOP_WORDS = frozenset(
+    {
+        "what", "is", "are", "define", "definition", "of", "tell", "me",
+        "about", "please", "the", "a", "an", "and", "who",
+    }
+)
 
 
 def connect_collection(settings: Settings) -> Collection:
@@ -143,15 +154,44 @@ def _metadata_boost(meta: dict) -> float:
     return boost
 
 
+def _definition_metadata_boost(meta: dict, query_text: str) -> float:
+    """Prefer metadata that names the subject of a definition question."""
+    if not _DEFINITION_QUERY_RE.match(query_text):
+        return 0.0
+    query_terms = {
+        term for term in tokenize(query_text)
+        if term not in _DEFINITION_QUERY_STOP_WORDS
+    }
+    if not query_terms:
+        return 0.0
+    metadata_text = " ".join(
+        str(meta.get(key) or "")
+        for key in ("source_title", "file_path", "heading", "heading_path")
+    )
+    metadata_terms = set(tokenize(metadata_text))
+    coverage = len(query_terms & metadata_terms) / len(query_terms)
+    if coverage == 1.0:
+        return 0.12
+    if len(query_terms) > 1 and coverage >= 0.75:
+        return 0.06
+    return 0.0
+
+
 def _rank_candidates(
     fused: list[tuple[str, float]],
     cached: dict[str, tuple[str, dict, float]],
     k: int,
+    query_text: str = "",
 ) -> list[str]:
     """Apply conservative metadata boosts and keep source diversity."""
     ranked = sorted(
         (
-            (cid, score + _metadata_boost(cached[cid][1]))
+            (
+                cid,
+                score
+                + _metadata_boost(cached[cid][1])
+                + _definition_metadata_boost(cached[cid][1], query_text),
+            )
             for cid, score in fused
             if cid in cached
         ),
@@ -248,7 +288,7 @@ def hybrid_search(
             cached[cid] = (document, meta, similarity)
 
     hits: list[SearchHit] = []
-    top_ids = _rank_candidates(fused, cached, k)
+    top_ids = _rank_candidates(fused, cached, k, query_text=query_text)
 
     for cid in top_ids:
         entry = cached.get(cid)
