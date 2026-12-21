@@ -1,9 +1,9 @@
 # Production vector storage is private Qdrant. Legacy Chroma is not a
 # production dependency; migration reads use a separate one-off tool image.
-fastapi==0.165.1
-uvicorn[standard]==0.55.0
+fastapi==0.168.3
+uvicorn[standard]==0.58.0
 httpx==0.29.0
-qdrant-client==1.20.0
+qdrant-client==1.20.1
 pydantic==2.14.4
 pydantic-settings==2.16.4
 rank-bm25==0.2.2
