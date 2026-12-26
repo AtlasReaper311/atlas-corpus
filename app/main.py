@@ -684,6 +684,9 @@ async def _answer_from_hits(
                     "stream": False,
                     "temperature": 0.0,
                     "max_tokens": settings.answer_openai_max_tokens,
+                    "chat_template_kwargs": {
+                        "enable_thinking": getattr(settings, "answer_think", False)
+                    },
                 },
                 timeout=min(settings.answer_timeout_seconds, 55.0),
             )

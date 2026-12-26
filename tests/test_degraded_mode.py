@@ -262,6 +262,9 @@ class AnswerFromHitsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(captured["headers"], {"content-type": "application/json"})
         self.assertEqual(captured["json"]["model"], "qwen3.5-mtp")
         self.assertFalse(captured["json"]["stream"])
+        self.assertEqual(
+            captured["json"]["chat_template_kwargs"], {"enable_thinking": False}
+        )
         self.assertIn(ANSWER_GROUNDING_RULES, captured["json"]["messages"][0]["content"])
         self.assertIn(ANSWER_RUNTIME_DISCLOSURE_RULES, captured["json"]["messages"][0]["content"])
         self.assertIn("Keep each source's subject and claim together", captured["json"]["messages"][0]["content"])
