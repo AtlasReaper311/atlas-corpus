@@ -32,6 +32,10 @@ class Settings(BaseSettings):
     answer_openai_model: str = "qwen3.5-mtp"
     answer_openai_api_key: str = ""
     answer_openai_max_tokens: int = 140
+    # llama-server's switch for thinking on qwen3.x. Off by default so the small
+    # answer budget is not spent on a reasoning block. The ollama-rag-kit and the
+    # daily digest send the same switch.
+    answer_think: bool = False
     embed_batch_size: int = 16
     # GPU layers for the embedding model. 0 keeps it entirely on CPU.
     #
